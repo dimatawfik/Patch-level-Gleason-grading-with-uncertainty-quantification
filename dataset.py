@@ -15,6 +15,10 @@ How to use it from another script (e.g. Max's train.py):
     for images, labels, names in loaders["train"]:
         ...
 
+Class weights for the weighted loss (computed from the train split):
+    from dataset import get_class_weights
+    criterion = torch.nn.CrossEntropyLoss(weight=get_class_weights().to(device))
+
 Each batch gives:
     images: tensor [batch, 3, 224, 224]
     labels: tensor [batch]  (0-3)
@@ -98,6 +102,24 @@ def check_no_patient_leakage(data_root, tables):
                     f"{splits[i]} and {splits[j]}"
                 )
     return {split: len(p) for split, p in patients.items()}
+
+
+def get_class_weights(data_root=None):
+    """
+    Weights for the weighted cross-entropy loss, from the TRAIN split only.
+
+    weight[c] = total / (4 * count[c])  -> rare classes (e.g. G5) count more,
+    and a perfectly balanced dataset would give weight 1.0 for every class.
+
+    Usage (Max's train.py):
+        criterion = torch.nn.CrossEntropyLoss(weight=get_class_weights().to(device))
+    """
+    train = read_split(get_data_root(data_root), "train")
+    counts = train["label"].value_counts().reindex(range(len(CLASS_NAMES)), fill_value=0)
+    if (counts == 0).any():
+        raise ValueError(f"A class has no training patches: {counts.to_dict()}")
+    weights = len(train) / (len(CLASS_NAMES) * counts.to_numpy())
+    return torch.tensor(weights, dtype=torch.float32)
 
 
 # ---------------------------------------------------------------------------
@@ -214,6 +236,10 @@ if __name__ == "__main__":
         per_class = ", ".join(f"{CLASS_NAMES[c]}={counts[c]}" for c in range(4))
         print(f"  {split:5s}: {len(df):5d} patches ({pct[split]:3d}%), "
               f"{n_patients[split]:3d} patients | {per_class}")
+
+    weights = get_class_weights(args.data_root)
+    print("\nClass weights for the loss (from train split): " +
+          ", ".join(f"{CLASS_NAMES[c]}={w:.3f}" for c, w in enumerate(weights.tolist())))
 
     missing = [n for df in full.values() for n in df["image_name"]
                if not (root / "images" / n).exists()]
